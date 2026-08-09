@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Bug Bounty Platform</title>
+<style>
+  :root { --bg: #0f1117; --panel: #171a23; --border: #2a2e3a; --text: #e6e8ee; --muted: #8b90a0;
+          --accent: #5b8cff; --ok: #3ecf8e; --warn: #ffb454; --crit: #ff5c7c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: -apple-system, Segoe UI, sans-serif; background: var(--bg); color: var(--text); }
+  header { padding: 16px 24px; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; align-items: center; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  #whoami { color: var(--muted); font-size: 13px; }
+  main { max-width: 900px; margin: 0 auto; padding: 24px; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 20px; margin-bottom: 20px; }
+  .panel h2 { font-size: 14px; margin: 0 0 14px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; }
+  input, select, textarea, button { font-family: inherit; font-size: 14px; }
+  input, select, textarea { width: 100%; padding: 9px 10px; margin-bottom: 10px; background: #0c0e14; border: 1px solid var(--border); border-radius: 6px; color: var(--text); }
+  textarea { min-height: 70px; resize: vertical; }
+  button { padding: 9px 16px; background: var(--accent); border: none; border-radius: 6px; color: white; cursor: pointer; font-weight: 500; }
+  button:hover { opacity: 0.9; }
+  button.secondary { background: transparent; border: 1px solid var(--border); color: var(--text); }
+  .row { display: flex; gap: 10px; }
+  .row > * { flex: 1; }
+  .report { border: 1px solid var(--border); border-radius: 8px; padding: 14px; margin-bottom: 10px; }
+  .report .title { font-weight: 600; margin-bottom: 4px; }
+  .badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; text-transform: uppercase; }
+  .badge.submitted { background: #2a2e3a; color: var(--muted); }
+  .badge.triaged { background: #3a3320; color: var(--warn); }
+  .badge.accepted { background: #203a2e; color: var(--ok); }
+  .badge.resolved { background: #1a3a2e; color: var(--ok); }
+  .badge.rejected { background: #3a2028; color: var(--crit); }
+  .cvss { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .cvss.critical { color: var(--crit); }
+  .cvss.high { color: var(--warn); }
+  .error { color: var(--crit); font-size: 13px; margin-bottom: 10px; }
+  .actions { margin-top: 10px; display: flex; gap: 8px; }
+  .actions button { padding: 5px 10px; font-size: 12px; }
+  #authView, #appView { display: none; }
+  .tabs { display: flex; gap: 4px; margin-bottom: 16px; }
+  .tabs button { background: transparent; border: 1px solid var(--border); color: var(--muted); }
+  .tabs button.active { background: var(--accent); color: white; border-color: var(--accent); }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>&#128027; Bug Bounty Platform</h1>
+  <div id="whoami"></div>
+</header>
+
+<main>
+  <!-- AUTH -->
+  <div id="authView">
+    <div class="panel" style="max-width: 380px; margin: 40px auto;">
+      <div class="tabs">
+        <button id="tabLogin" class="active" onclick="setAuthTab('login')">Log In</button>
+        <button id="tabRegister" onclick="setAuthTab('register')">Register</button>
+      </div>
+      <div id="authError" class="error"></div>
+
+      <div id="loginForm">
+        <input id="loginEmail" placeholder="email">
+        <input id="loginPassword" type="password" placeholder="password">
+        <button style="width:100%" onclick="doLogin()">Log In</button>
+      </div>
+
+      <div id="registerForm" style="display:none">
+        <input id="regEmail" placeholder="email">
+        <input id="regUsername" placeholder="username">
+        <input id="regPassword" type="password" placeholder="password (8+ chars)">
+        <select id="regRole">
+          <option value="user">Researcher</option>
+          <option value="company">Company</option>
+          <option value="admin">Admin</option>
+        </select>
+        <button style="width:100%" onclick="doRegister()">Register</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- APP -->
+  <div id="appView">
+    <div class="panel" id="companyPanel" style="display:none">
+      <h2>New Bounty Program</h2>
+      <div id="programError" class="error"></div>
+      <input id="progName" placeholder="Program name">
+      <textarea id="progDesc" placeholder="Description"></textarea>
+      <input id="progScope" placeholder="Scope (comma-separated, e.g. *.acme.com, api.acme.com)">
+      <button onclick="createProgram()">Create Program</button>
+    </div>
+
+    <div class="panel" id="researcherPanel" style="display:none">
+      <h2>Submit Report</h2>
+      <div id="reportError" class="error"></div>
+      <select id="reportProgram"></select>
+      <input id="reportTitle" placeholder="Title">
+      <textarea id="reportDesc" placeholder="Description (20+ chars)"></textarea>
+      <input id="reportCvss" placeholder="CVSS vector (optional), e.g. CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H">
+      <button onclick="submitReport()">Submit Report</button>
+    </div>
+
+    <div class="panel">
+      <h2>Reports</h2>
+      <button class="secondary" onclick="loadReports()" style="margin-bottom:14px">Refresh</button>
+      <div id="reportsList"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+const API = "http://127.0.0.1:8420";
+let session = JSON.parse(localStorage.getItem("bbp_session") || "null");
+
+function saveSession(s) { session = s; localStorage.setItem("bbp_session", JSON.stringify(s)); }
+function clearSession() { session = null; localStorage.removeItem("bbp_session"); }
+
+async function api(method, path, body) {
+  const headers = { "Content-Type": "application/json" };
+  if (session) headers["Authorization"] = "Bearer " + session.access_token;
+  const resp = await fetch(API + path, { method, headers, body: body ? JSON.stringify(body) : undefined });
+  const data = await resp.json();
+  if (!resp.ok) throw new Error(data.error || ("HTTP " + resp.status));
+  return data;
+}
+
+function setAuthTab(tab) {
+  document.getElementById("tabLogin").classList.toggle("active", tab === "login");
+  document.getElementById("tabRegister").classList.toggle("active", tab === "register");
+  document.getElementById("loginForm").style.display = tab === "login" ? "block" : "none";
+  document.getElementById("registerForm").style.display = tab === "register" ? "block" : "none";
+}
+
+async function doLogin() {
+  try {
+    const data = await api("POST", "/api/auth/login", {
+      email: document.getElementById("loginEmail").value,
+      password: document.getElementById("loginPassword").value,
+    });
+    saveSession(data);
+    enterApp();
+  } catch (e) { document.getElementById("authError").textContent = e.message; }
+}
+
+async function doRegister() {
+  try {
+    const data = await api("POST", "/api/auth/register", {
+      email: document.getElementById("regEmail").value,
+      username: document.getElementById("regUsername").value,
+      password: document.getElementById("regPassword").value,
+      role: document.getElementById("regRole").value,
+    });
+    saveSession(data);
+    enterApp();
+  } catch (e) { document.getElementById("authError").textContent = e.message; }
+}
+
+function logout() { clearSession(); location.reload(); }
+
+async function enterApp() {
+  document.getElementById("authView").style.display = "none";
+  document.getElementById("appView").style.display = "block";
+  document.getElementById("whoami").innerHTML =
+    `${session.user.username} <span style="opacity:0.6">(${session.user.role})</span> &middot; <a href="#" onclick="logout()" style="color:inherit">log out</a>`;
+  document.getElementById("companyPanel").style.display = session.user.role === "company" ? "block" : "none";
+  document.getElementById("researcherPanel").style.display = session.user.role === "user" ? "block" : "none";
+  await loadPrograms();
+  await loadReports();
+}
+
+async function loadPrograms() {
+  try {
+    const data = await api("GET", "/api/programs");
+    const sel = document.getElementById("reportProgram");
+    sel.innerHTML = data.programs.map(p => `<option value="${p.id}">${p.name}</option>`).join("");
+  } catch (e) { /* not this role's panel, ignore */ }
+}
+
+async function createProgram() {
+  try {
+    const scope = document.getElementById("progScope").value.split(",").map(s => s.trim()).filter(Boolean);
+    await api("POST", "/api/programs", {
+      name: document.getElementById("progName").value,
+      description: document.getElementById("progDesc").value,
+      scope,
+    });
+    document.getElementById("progName").value = "";
+    document.getElementById("progDesc").value = "";
+    document.getElementById("progScope").value = "";
+    document.getElementById("programError").textContent = "";
+    await loadPrograms();
+  } catch (e) { document.getElementById("programError").textContent = e.message; }
+}
+
+async function submitReport() {
+  try {
+    const cvss = document.getElementById("reportCvss").value.trim();
+    await api("POST", "/api/reports", {
+      program_id: document.getElementById("reportProgram").value,
+      title: document.getElementById("reportTitle").value,
+      description: document.getElementById("reportDesc").value,
+      cvss_vector: cvss || undefined,
+    });
+    document.getElementById("reportTitle").value = "";
+    document.getElementById("reportDesc").value = "";
+    document.getElementById("reportCvss").value = "";
+    document.getElementById("reportError").textContent = "";
+    await loadReports();
+  } catch (e) { document.getElementById("reportError").textContent = e.message; }
+}
+
+const NEXT_STATUS = { submitted: ["triaged", "rejected"], triaged: ["accepted", "rejected"], accepted: ["resolved", "rejected"] };
+
+async function transition(id, status) {
+  try {
+    await api("PATCH", `/api/reports/${id}`, { status });
+    await loadReports();
+  } catch (e) { alert(e.message); }
+}
+
+async function loadReports() {
+  try {
+    const data = await api("GET", "/api/reports");
+    const el = document.getElementById("reportsList");
+    if (data.reports.length === 0) { el.innerHTML = '<p style="color:var(--muted)">No reports yet.</p>'; return; }
+    el.innerHTML = data.reports.map(r => {
+      const sevClass = (r.cvss_severity || "").toLowerCase();
+      const cvss = r.cvss_score != null
+        ? `<div class="cvss ${sevClass}">CVSS ${r.cvss_score} &middot; ${r.cvss_severity} &middot; ${r.cvss_vector}</div>` : "";
+      const canTriage = session.user.role !== "user";
+      const nextOptions = NEXT_STATUS[r.status] || [];
+      const actions = canTriage && nextOptions.length
+        ? `<div class="actions">${nextOptions.map(s => `<button class="secondary" onclick="transition('${r.id}','${s}')">&rarr; ${s}</button>`).join("")}</div>`
+        : "";
+      return `<div class="report">
+        <div class="title">${r.title} <span class="badge ${r.status}">${r.status}</span></div>
+        <div style="color:var(--muted); font-size:13px">${r.description}</div>
+        ${cvss}
+        ${actions}
+      </div>`;
+    }).join("");
+  } catch (e) { document.getElementById("reportsList").innerHTML = `<p class="error">${e.message}</p>`; }
+}
+
+if (session) { enterApp(); } else { document.getElementById("authView").style.display = "block"; }
+</script>
+</body>
+</html>
